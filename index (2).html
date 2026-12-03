@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Intracranial Aneurysm Detection — Live Demo</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+<style>
+  :root{
+    --bg:#f6f7f9; --panel:#ffffff; --panel-2:#f0f2f5; --ink:#141821; --muted:#5b6473;
+    --line:#e3e7ee; --brand:#2f6df6; --brand-ink:#1b4fd0; --accent:#e5484d;
+    --ok:#11a97b; --warn:#d98a00; --shadow:0 1px 2px rgba(20,24,33,.05),0 8px 24px rgba(20,24,33,.06);
+    --radius:14px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0d1016; --panel:#151a22; --panel-2:#1b212b; --ink:#e8ecf3; --muted:#9aa4b4;
+      --line:#262d39; --brand:#5b8bff; --brand-ink:#8fb0ff; --accent:#ff6b6f;
+      --ok:#2fd39b; --warn:#e9a93a; --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.4);
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.5;-webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--brand-ink);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 20px 64px}
+  header.top{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:22px}
+  .title h1{font-size:23px;margin:0 0 4px;letter-spacing:-.01em}
+  .title p{margin:0;color:var(--muted);font-size:14px;max-width:560px}
+  .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--muted);
+    padding:4px 10px;border-radius:999px;margin-bottom:10px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .links{display:flex;gap:8px;flex-wrap:wrap}
+  .links a{font-size:13px;font-weight:600;background:var(--panel);border:1px solid var(--line);
+    padding:7px 12px;border-radius:10px;color:var(--ink)}
+  .links a:hover{text-decoration:none;border-color:var(--brand)}
+
+  .grid{display:grid;grid-template-columns:360px 1fr;gap:18px;align-items:start}
+  @media (max-width:860px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    box-shadow:var(--shadow);padding:18px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
+    margin:0 0 14px;font-weight:700}
+
+  label.fld{display:block;font-size:13px;font-weight:600;margin:0 0 6px}
+  .hint{font-size:12px;color:var(--muted);margin:4px 0 0}
+  select,input[type=range]{width:100%}
+  select{appearance:none;background:var(--panel-2);border:1px solid var(--line);color:var(--ink);
+    border-radius:10px;padding:10px 12px;font-size:14px;font-weight:600}
+  .row{margin-bottom:16px}
+  .range-row{display:flex;align-items:center;gap:10px}
+  .range-val{font-variant-numeric:tabular-nums;font-weight:700;min-width:42px;text-align:right;color:var(--brand-ink)}
+
+  .drop{border:1.5px dashed var(--line);border-radius:12px;padding:20px;text-align:center;
+    cursor:pointer;transition:.15s;background:var(--panel-2)}
+  .drop:hover,.drop.hot{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 8%,var(--panel-2))}
+  .drop p{margin:6px 0 0;font-size:13px;color:var(--muted)}
+  .drop strong{font-size:14px}
+
+  button{font-family:inherit}
+  .btn{width:100%;border:none;border-radius:11px;padding:12px 16px;font-size:15px;font-weight:700;
+    cursor:pointer;background:var(--brand);color:#fff;transition:.15s;margin-top:4px}
+  .btn:hover{background:var(--brand-ink)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.ghost{background:var(--panel-2);color:var(--ink);border:1px solid var(--line)}
+  .btn.ghost:hover{border-color:var(--brand);background:var(--panel-2)}
+
+  .model-state{display:flex;align-items:center;gap:10px;font-size:13px;padding:10px 12px;
+    border-radius:10px;background:var(--panel-2);border:1px solid var(--line);margin-bottom:14px}
+  .model-state .s-dot{width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none}
+  .model-state.ready .s-dot{background:var(--ok)}
+  .model-state.err .s-dot{background:var(--accent)}
+  .model-state span{color:var(--muted)}
+  .model-state b{color:var(--ink);font-weight:700}
+
+  .stage{position:relative;width:100%;background:var(--panel-2);border:1px solid var(--line);
+    border-radius:12px;min-height:320px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .stage canvas{max-width:100%;max-height:560px;display:block;image-rendering:auto}
+  .stage .empty{color:var(--muted);text-align:center;font-size:14px;padding:40px}
+  .stage .empty svg{opacity:.4;margin-bottom:10px}
+
+  .results{margin-top:16px;display:none}
+  .verdict{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:12px;font-weight:700;
+    font-size:16px;border:1px solid var(--line)}
+  .verdict.pos{background:color-mix(in srgb,var(--accent) 12%,var(--panel));color:var(--accent)}
+  .verdict.neg{background:color-mix(in srgb,var(--ok) 12%,var(--panel));color:var(--ok)}
+  .verdict .vico{font-size:22px}
+  .verdict small{display:block;font-weight:500;font-size:12px;color:var(--muted);margin-top:2px}
+
+  table.det{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+  table.det th,table.det td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  table.det th{color:var(--muted);font-weight:600;text-transform:uppercase;font-size:11px;letter-spacing:.05em}
+  table.det td{font-variant-numeric:tabular-nums}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;
+    background:color-mix(in srgb,var(--accent) 15%,var(--panel));color:var(--accent)}
+
+  details.about{margin-top:22px;background:var(--panel);border:1px solid var(--line);
+    border-radius:var(--radius);padding:4px 18px;box-shadow:var(--shadow)}
+  details.about summary{cursor:pointer;font-weight:700;padding:14px 0;font-size:15px;list-style:none}
+  details.about summary::-webkit-details-marker{display:none}
+  details.about summary::before{content:"▸ ";color:var(--muted)}
+  details.about[open] summary::before{content:"▾ "}
+  details.about .body{padding:0 0 16px;font-size:14px;color:var(--ink)}
+  details.about .body h3{font-size:13px;margin:16px 0 6px;color:var(--brand-ink)}
+  details.about .body p{margin:6px 0;color:var(--muted)}
+  details.about pre{background:var(--panel-2);border:1px solid var(--line);border-radius:10px;
+    padding:14px;overflow:auto;font-size:12.5px;line-height:1.55;color:var(--ink)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;
+    background:var(--panel-2);padding:1px 5px;border-radius:5px}
+  pre code{background:none;padding:0}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .chip{font-size:12px;font-weight:600;background:var(--panel-2);border:1px solid var(--line);
+    color:var(--muted);padding:4px 10px;border-radius:999px}
+
+  .disclaimer{margin-top:18px;font-size:12px;color:var(--muted);background:var(--panel-2);
+    border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:8px;padding:12px 14px}
+  footer{margin-top:30px;text-align:center;font-size:13px;color:var(--muted)}
+  footer a{font-weight:600}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);
+    border-top-color:var(--brand);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="title">
+      <span class="badge"><span class="dot"></span> Deep Learning · Medical Imaging</span>
+      <h1>Intracranial Aneurysm Detection</h1>
+      <p>A modality-aware <b>YOLO26</b> detector running fully in your browser. Upload a brain-scan slice, pick the imaging modality, and the model localises candidate aneurysms with confidence scores — no server, no upload of your data anywhere.</p>
+    </div>
+    <div class="links">
+      <a href="https://alokr85.github.io" target="_blank" rel="noopener">Portfolio</a>
+      <a href="https://github.com/AlokR85" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://www.linkedin.com/in/alok-roy-1022642b0/" target="_blank" rel="noopener">LinkedIn</a>
+    </div>
+  </header>
+
+  <div class="model-state" id="modelState">
+    <span class="s-dot"></span>
+    <span><b>Model not loaded.</b> Select your <code>model.onnx</code> below, or host it next to this page as <code>model.onnx</code>.</span>
+  </div>
+
+  <div class="grid">
+    <!-- Controls -->
+    <div class="card">
+      <h2>Controls</h2>
+
+      <div class="row">
+        <label class="fld" for="modality">Imaging modality</label>
+        <select id="modality">
+          <option value="0">CTA</option>
+          <option value="85">MRA</option>
+          <option value="170">MRI T1 post-contrast</option>
+          <option value="255">MRI T2</option>
+        </select>
+        <p class="hint">The model encodes modality in the image's blue channel — this must match your scan type.</p>
+      </div>
+
+      <div class="row">
+        <label class="fld">Confidence threshold</label>
+        <div class="range-row">
+          <input type="range" id="conf" min="0.05" max="0.9" step="0.05" value="0.25" />
+          <span class="range-val" id="confVal">0.25</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <label class="fld">Brain-scan image</label>
+        <div class="drop" id="drop">
+          <strong>Drop a scan here</strong>
+          <p>or click to choose · PNG / JPG</p>
+          <input type="file" id="imgInput" accept="image/*" class="hidden" />
+        </div>
+      </div>
+
+      <button class="btn" id="runBtn" disabled>Run detection</button>
+
+      <div class="row" style="margin-top:16px;margin-bottom:0">
+        <label class="fld">Model file (.onnx)</label>
+        <button class="btn ghost" id="modelBtn">Choose model.onnx</button>
+        <input type="file" id="modelInput" accept=".onnx" class="hidden" />
+        <p class="hint">Exported from your trained YOLO26 weights. Once hosted on GitHub Pages as <code>model.onnx</code>, it loads automatically.</p>
+      </div>
+    </div>
+
+    <!-- Stage -->
+    <div class="card">
+      <h2>Result</h2>
+      <div class="stage" id="stage">
+        <div class="empty" id="emptyState">
+          <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3a7 7 0 0 0-7 7c0 2 1 3 1 5a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3c0-2 1-3 1-5a7 7 0 0 0-7-7Z"/><path d="M9 21v-1M15 21v-1"/></svg>
+          <div>Your scan and the model's detections will appear here.</div>
+        </div>
+        <canvas id="canvas" class="hidden"></canvas>
+      </div>
+
+      <div class="results" id="resultsBox">
+        <div class="verdict" id="verdict"></div>
+        <table class="det" id="detTable" class="hidden">
+          <thead><tr><th>#</th><th>Confidence</th><th>Box (x, y, w, h)</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <details class="about">
+    <summary>About the model &amp; how to plug in your weights</summary>
+    <div class="body">
+      <p>This is the deployment front-end for a BSc thesis on <b>intracranial aneurysm classification and detection on multimodal brain imaging using a hybrid approach</b>. The detector is a modality-aware <b>YOLO26</b> trained on the RSNA 2025 intracranial aneurysm dataset across four modalities (CTA, MRA, MRI T1 post-contrast, MRI T2), with a classifier→detector hybrid pipeline and Grad-CAM / Eigen-CAM explainability.</p>
+
+      <div class="chips">
+        <span class="chip">YOLO26 · Ultralytics</span>
+        <span class="chip">Modality-aware (blue-channel encoding)</span>
+        <span class="chip">ONNX Runtime Web</span>
+        <span class="chip">100% client-side</span>
+      </div>
+
+      <h3>1. Export your trained model to ONNX (on Kaggle)</h3>
+      <pre><code>from ultralytics import YOLO
+
+# path to your best detector weights
+model = YOLO("/kaggle/working/.../weights/best.pt")
+
+# end-to-end export: built-in NMS keeps the browser code simple
+model.export(format="onnx", imgsz=224, nms=True, opset=12, simplify=True)
+# -> produces best.onnx</code></pre>
+      <p>If <code>simplify=True</code> errors (missing <code>onnxsim</code>), drop it. If <code>nms=True</code> is unsupported on your Ultralytics version, export without it — this page also handles the raw YOLO output and runs NMS itself.</p>
+
+      <h3>2. Add it to the site</h3>
+      <p>Rename <code>best.onnx</code> to <code>model.onnx</code> and place it next to <code>index.html</code> in your GitHub Pages repo. It will then load automatically for every visitor. The model preprocessing here matches training exactly: image resized to 224×224, <code>R = G = grayscale</code>, and <code>B</code> set to the modality constant (CTA 0, MRA 85, T1post 170, T2 255), normalised to [0, 1].</p>
+
+      <h3>3. (Optional) Grad-CAM heatmaps</h3>
+      <p>You can also export a heatmap pass and overlay it here later — tell me and I'll wire it in.</p>
+    </div>
+  </details>
+
+  <div class="disclaimer">
+    <b>Research &amp; educational demonstration only.</b> This tool is part of an academic thesis project and is <b>not a medical device</b>. It must not be used for clinical diagnosis or any patient-care decision. All processing happens locally in your browser; no image or data is uploaded or stored.
+  </div>
+
+  <footer>
+    Built by <a href="https://alokr85.github.io" target="_blank" rel="noopener">Alok Roy</a> · thesis demo ·
+    <a href="https://github.com/AlokR85" target="_blank" rel="noopener">source on GitHub</a>
+  </footer>
+</div>
+
+<script>
+"use strict";
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/";
+
+const els = {
+  modelState: document.getElementById("modelState"),
+  modality: document.getElementById("modality"),
+  conf: document.getElementById("conf"),
+  confVal: document.getElementById("confVal"),
+  drop: document.getElementById("drop"),
+  imgInput: document.getElementById("imgInput"),
+  runBtn: document.getElementById("runBtn"),
+  modelBtn: document.getElementById("modelBtn"),
+  modelInput: document.getElementById("modelInput"),
+  stage: document.getElementById("stage"),
+  empty: document.getElementById("emptyState"),
+  canvas: document.getElementById("canvas"),
+  results: document.getElementById("resultsBox"),
+  verdict: document.getElementById("verdict"),
+  detTable: document.getElementById("detTable"),
+};
+
+const IMG = 224;
+let session = null;
+let inputName = null;
+let loadedImage = null;   // HTMLImageElement
+let modelReady = false;
+
+/* ---------- model state UI ---------- */
+function setState(kind, html){
+  els.modelState.className = "model-state" + (kind ? " " + kind : "");
+  els.modelState.querySelector("span:last-child").innerHTML = html;
+}
+function refreshRun(){
+  els.runBtn.disabled = !(modelReady && loadedImage);
+}
+
+/* ---------- load model ---------- */
+async function loadSession(buffer, label){
+  setState("", '<span><span class="spin"></span> Loading model…</span>');
+  try{
+    session = await ort.InferenceSession.create(buffer, {
+      executionProviders: ["wasm"],
+      graphOptimizationLevel: "all",
+    });
+    inputName = session.inputNames[0];
+    modelReady = true;
+    setState("ready", "<b>Model ready.</b> <span>" + label + "</span>");
+    refreshRun();
+  }catch(e){
+    modelReady = false;
+    setState("err", "<b>Could not load model.</b> <span>" + (e.message || e) + "</span>");
+  }
+}
+
+els.modelInput.addEventListener("change", async (ev)=>{
+  const f = ev.target.files[0];
+  if(!f) return;
+  const buf = await f.arrayBuffer();
+  await loadSession(buf, f.name);
+});
+els.modelBtn.addEventListener("click", ()=> els.modelInput.click());
+
+// try auto-loading a co-hosted model.onnx (works on GitHub Pages)
+(async function autoLoad(){
+  try{
+    const r = await fetch("model.onnx", {method:"GET"});
+    if(r.ok){
+      const ct = r.headers.get("content-type") || "";
+      if(!ct.includes("text/html")){
+        const buf = await r.arrayBuffer();
+        if(buf.byteLength > 1000) await loadSession(buf, "model.onnx (hosted)");
+      }
+    }
+  }catch(e){ /* no co-hosted model — that's fine */ }
+})();
+
+/* ---------- confidence slider ---------- */
+els.conf.addEventListener("input", ()=>{ els.confVal.textContent = (+els.conf.value).toFixed(2); });
+
+/* ---------- image input ---------- */
+function handleFile(file){
+  if(!file || !file.type.startsWith("image/")) return;
+  const img = new Image();
+  img.onload = ()=>{
+    loadedImage = img;
+    drawBase();
+    els.empty.classList.add("hidden");
+    els.canvas.classList.remove("hidden");
+    els.results.style.display = "none";
+    refreshRun();
+  };
+  img.src = URL.createObjectURL(file);
+}
+els.imgInput.addEventListener("change", e=> handleFile(e.target.files[0]));
+els.drop.addEventListener("click", ()=> els.imgInput.click());
+["dragenter","dragover"].forEach(ev=> els.drop.addEventListener(ev, e=>{e.preventDefault();els.drop.classList.add("hot");}));
+["dragleave","drop"].forEach(ev=> els.drop.addEventListener(ev, e=>{e.preventDefault();els.drop.classList.remove("hot");}));
+els.drop.addEventListener("drop", e=> handleFile(e.dataTransfer.files[0]));
+
+/* ---------- drawing ---------- */
+function drawBase(){
+  // display the image at a comfortable size, keeping a square-ish view
+  const maxW = Math.min(els.stage.clientWidth - 2, 560);
+  const scale = maxW / loadedImage.width;
+  const w = loadedImage.width * scale;
+  const h = loadedImage.height * scale;
+  els.canvas.width = w; els.canvas.height = h;
+  const ctx = els.canvas.getContext("2d");
+  ctx.drawImage(loadedImage, 0, 0, w, h);
+}
+
+/* ---------- preprocess (matches training) ---------- */
+function preprocess(){
+  const off = document.createElement("canvas");
+  off.width = IMG; off.height = IMG;
+  const c = off.getContext("2d");
+  c.drawImage(loadedImage, 0, 0, IMG, IMG);
+  const data = c.getImageData(0, 0, IMG, IMG).data;
+  const bConst = (+els.modality.value) / 255.0;
+  const arr = new Float32Array(3 * IMG * IMG);
+  const plane = IMG * IMG;
+  for(let i=0;i<plane;i++){
+    const r = data[i*4], g = data[i*4+1], b = data[i*4+2];
+    const gray = (0.299*r + 0.587*g + 0.114*b) / 255.0; // grayscale luminance
+    arr[i]           = gray;      // R channel
+    arr[plane + i]   = gray;      // G channel
+    arr[2*plane + i] = bConst;    // B channel = modality
+  }
+  return new ort.Tensor("float32", arr, [1,3,IMG,IMG]);
+}
+
+/* ---------- postprocess ---------- */
+function iou(a,b){
+  const x1=Math.max(a[0],b[0]), y1=Math.max(a[1],b[1]);
+  const x2=Math.min(a[2],b[2]), y2=Math.min(a[3],b[3]);
+  const w=Math.max(0,x2-x1), h=Math.max(0,y2-y1), inter=w*h;
+  const areaA=(a[2]-a[0])*(a[3]-a[1]), areaB=(b[2]-b[0])*(b[3]-b[1]);
+  return inter / (areaA + areaB - inter + 1e-6);
+}
+function nms(boxes, thr){
+  boxes.sort((p,q)=>q.score-p.score);
+  const keep=[];
+  for(const box of boxes){
+    let ok=true;
+    for(const k of keep){ if(iou(box.xyxy,k.xyxy) > thr){ ok=false; break; } }
+    if(ok) keep.push(box);
+  }
+  return keep;
+}
+// returns array of {xyxy:[x1,y1,x2,y2] in 0..IMG, score}
+function parseOutput(output, conf){
+  const dims = output.dims, d = output.data;
+  let boxes = [];
+  // Case A: end-to-end NMS export -> [1, N, 6] = x1,y1,x2,y2,score,cls
+  if(dims.length===3 && dims[2]===6){
+    const N=dims[1];
+    for(let i=0;i<N;i++){
+      const o=i*6, score=d[o+4];
+      if(score>=conf) boxes.push({xyxy:[d[o],d[o+1],d[o+2],d[o+3]], score});
+    }
+    return boxes; // already NMS'd
+  }
+  // Case B: raw output -> [1, C, A] with C in {5,6} (cx,cy,w,h,score[,cls])
+  if(dims.length===3 && (dims[1]===5 || dims[1]===6) && dims[2]>dims[1]){
+    const C=dims[1], A=dims[2];
+    for(let a=0;a<A;a++){
+      const score = d[4*A + a]; // objectness/class score row index 4
+      if(score<conf) continue;
+      const cx=d[0*A+a], cy=d[1*A+a], w=d[2*A+a], h=d[3*A+a];
+      boxes.push({xyxy:[cx-w/2, cy-h/2, cx+w/2, cy+h/2], score});
+    }
+    return nms(boxes, 0.45);
+  }
+  // Case C: [1, A, C]
+  if(dims.length===3 && (dims[2]===5 || dims[2]===6) && dims[1]>dims[2]){
+    const A=dims[1], C=dims[2];
+    for(let a=0;a<A;a++){
+      const o=a*C, score=d[o+4];
+      if(score<conf) continue;
+      const cx=d[o], cy=d[o+1], w=d[o+2], h=d[o+3];
+      boxes.push({xyxy:[cx-w/2, cy-h/2, cx+w/2, cy+h/2], score});
+    }
+    return nms(boxes, 0.45);
+  }
+  return boxes;
+}
+
+/* ---------- run ---------- */
+els.runBtn.addEventListener("click", async ()=>{
+  if(!modelReady || !loadedImage) return;
+  els.runBtn.disabled=true;
+  els.runBtn.innerHTML='<span class="spin"></span> Running…';
+  try{
+    const input = preprocess();
+    const feeds = {}; feeds[inputName] = input;
+    const out = await session.run(feeds);
+    const first = out[session.outputNames[0]];
+    const conf = +els.conf.value;
+    const boxes = parseOutput(first, conf);
+    render(boxes);
+  }catch(e){
+    setState("err","<b>Inference failed.</b> <span>"+(e.message||e)+"</span>");
+  }finally{
+    els.runBtn.disabled=false;
+    els.runBtn.textContent="Run detection";
+    refreshRun();
+  }
+});
+
+/* ---------- render detections ---------- */
+function render(boxes){
+  drawBase();
+  const ctx = els.canvas.getContext("2d");
+  const sx = els.canvas.width / IMG, sy = els.canvas.height / IMG;
+  ctx.lineWidth = Math.max(2, els.canvas.width/160);
+  ctx.font = `${Math.max(12, els.canvas.width/32)}px -apple-system,Segoe UI,Roboto,sans-serif`;
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#e5484d";
+
+  boxes.forEach((b,i)=>{
+    const [x1,y1,x2,y2]=b.xyxy;
+    const X=x1*sx, Y=y1*sy, W=(x2-x1)*sx, H=(y2-y1)*sy;
+    ctx.strokeStyle=accent; ctx.strokeRect(X,Y,W,H);
+    const label=`${(b.score*100).toFixed(0)}%`;
+    const tw=ctx.measureText(label).width+10, th=parseInt(ctx.font)+6;
+    ctx.fillStyle=accent;
+    ctx.fillRect(X, Math.max(0,Y-th), tw, th);
+    ctx.fillStyle="#fff";
+    ctx.fillText(label, X+5, Math.max(th-5,Y-5));
+  });
+
+  // verdict + table
+  els.results.style.display="block";
+  const pos = boxes.length>0;
+  els.verdict.className = "verdict " + (pos?"pos":"neg");
+  els.verdict.innerHTML = pos
+    ? `<span class="vico">⚠</span><div>Aneurysm candidate detected<small>${boxes.length} region${boxes.length>1?"s":""} above threshold — research output, not a diagnosis</small></div>`
+    : `<span class="vico">✓</span><div>No aneurysm detected above threshold<small>Try lowering the confidence threshold to see weaker candidates</small></div>`;
+
+  const tb = els.detTable.querySelector("tbody");
+  tb.innerHTML="";
+  if(pos){
+    els.detTable.style.display="table";
+    boxes.forEach((b,i)=>{
+      const [x1,y1,x2,y2]=b.xyxy;
+      const tr=document.createElement("tr");
+      tr.innerHTML=`<td>${i+1}</td>
+        <td><span class="pill">${(b.score*100).toFixed(1)}%</span></td>
+        <td>${x1.toFixed(0)}, ${y1.toFixed(0)}, ${(x2-x1).toFixed(0)}, ${(y2-y1).toFixed(0)}</td>`;
+      tb.appendChild(tr);
+    });
+  }else{
+    els.detTable.style.display="none";
+  }
+}
+
+window.addEventListener("resize", ()=>{ if(loadedImage && els.results.style.display!=="block") drawBase(); });
+</script>
+</body>
+</html>
